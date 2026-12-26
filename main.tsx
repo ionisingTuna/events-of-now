@@ -9,7 +9,7 @@ const stamp = new Intl.DateTimeFormat('en-GB',{timeZone:berlin,hour:'2-digit',mi
 const ranges = [{id:'all', name:'Upcoming'}, {id:'today',name:'Today'}, {id:'weekend',name:'This weekend'}, {id:'week',name:'Next 7 days'}] as const
 type Range = typeof ranges[number]['id']
 const star='✳'
-const buildVersion='0.1.0'
+const buildVersion='0.1.1'
 const sourceMap=Object.fromEntries(sources.map(s=>[s.id,s])) as Record<Source,typeof sources[number]>
 const rangeDays = (range:Range, today:string):[string,string] => {
   if(range==='today')return [today,today]
@@ -20,7 +20,8 @@ const rangeDays = (range:Range, today:string):[string,string] => {
 function Board(){
   const [feeds,setFeeds]=useState<Feeds>(loadFeeds)
   const [busy,setBusy]=useState(false), [failures,setFailures]=useState<Source[]>([])
-  const [today,setToday]=useState(()=>dayAt(Date.now()))
+  const [now,setNow]=useState(Date.now)
+  const today=dayAt(now)
   const [range,setRange]=useState<Range>('all'),[view,setView]=useState<'discover'|'saved'>('discover')
   const [query,setQuery]=useState(''),[category,setCategory]=useState(''),[source,setSource]=useState(''),[free,setFree]=useState(false)
   const [limit,setLimit]=useState(36)
@@ -37,9 +38,9 @@ function Board(){
     const results=await Promise.all(requested.map(async s=>({id:s.id, result:await fetchFeed(s).catch(()=>null)})))
     const next={...ref.current};const errors:Source[]=[]
     for(const {id,result} of results){if(result)next[id]=result;else errors.push(id)}
-    ref.current=next;setFeeds(next);writeStore('feeds',next);setFailures(errors);inFlight.current=false;setBusy(false);setToday(dayAt(Date.now()))
+    ref.current=next;setFeeds(next);writeStore('feeds',next);setFailures(errors);inFlight.current=false;setBusy(false);setNow(Date.now())
   },[])
-  useEffect(()=>{void refresh();const timer=window.setInterval(()=>{setToday(dayAt(Date.now()));void refresh()},30*60*1000);return()=>clearInterval(timer)},[refresh])
+  useEffect(()=>{void refresh();const timer=window.setInterval(()=>{setNow(Date.now());void refresh()},30*60*1000);return()=>clearInterval(timer)},[refresh])
   useEffect(()=>writeStore('saved',saved),[saved])
   useEffect(()=>setLimit(36),[range,view,query,category,source,free])
   const upcoming=useMemo(()=>unique(sources.flatMap(s=>feeds[s.id]?.rows??[])).filter(e=>e.endDay>=today),[feeds,today])
@@ -70,6 +71,13 @@ function Board(){
         {view==='discover'&&<div className="ranges" aria-label="Date range">{ranges.map(r=><button key={r.id} type="button" aria-pressed={range===r.id} onClick={()=>setRange(r.id)}>{r.name}</button>)}</div>}
         <div className="filters"><label className="search"><span>Search events</span><input type="search" placeholder="Concert, venue, Neukölln…" value={query} onChange={e=>setQuery(e.target.value)}/></label><label><span>Category</span><select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}><option value="">All categories</option>{categories.map(c=><option key={c}>{c}</option>)}</select></label><label><span>Source</span><select aria-label="Source" value={source} onChange={e=>setSource(e.target.value)}><option value="">All sources</option>{sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label className="free"><input type="checkbox" checked={free} onChange={e=>setFree(e.target.checked)}/> Free only</label></div>
         </div>
+        {view==='discover'&&<details className="feed-details"><summary>Feed status <span>· Berlin time</span></summary><dl>{sources.map(s=>{
+          const at=feeds[s.id]?.at
+          const date=at===undefined?undefined:new Date(at)
+          const valid=date!==undefined&&Number.isFinite(date.getTime())
+          const cached=at!==undefined&&(now-at>maxAge||failures.includes(s.id))
+          return <div key={s.id}><dt><a href={s.info} target="_blank" rel="noreferrer">{s.name} ↗</a></dt><dd>{valid?<>{cached?'Cached · ':''}Last refreshed <time dateTime={date.toISOString()}>{stamp.format(date)}</time></>:busy?'Checking…':'No data yet'}</dd></div>
+        })}</dl></details>}
         {failures.length>0&&<p className="notice" role="status">Couldn’t refresh {failures.map(s=>sourceMap[s].name).join(', ')}. {failures.some(s=>feeds[s])?'Showing last saved results where available.':'Those sources are not included right now.'}</p>}
         {matches.length===0&&<div className="empty"><span aria-hidden="true">{star}</span><h3>{busy&&!atLeastOne?'Checking what’s on':view==='saved'&&!saved.length?'Nothing saved yet':!atLeastOne&&failures.length?'No feeds available':'No matches'}</h3><p>{busy&&!atLeastOne?'Checking public calendars in your browser.':view==='saved'&&!saved.length?'Save an event on Discover to keep it here.':!atLeastOne&&failures.length?'Try refreshing again when you’re back online.':'Try another date or clear your filters.'}</p>{!busy&&(query||category||source||free||range!=='all')&&<button className="refresh" type="button" onClick={clear}>Clear filters</button>}</div>}
         {[...groups].map(([day,rows])=><section key={day} className="day"><h3><time dateTime={day}>{day===today?'Today · ':''}{displayDate.format(new Date(`${day}T12:00:00Z`))}</time></h3><ul>{rows.map(e=><li className="event" key={e.id}>
@@ -79,7 +87,7 @@ function Board(){
         </li>)}</ul></section>)}
         {matches.length>limit&&<button type="button" className="more" onClick={()=>setLimit(n=>n+36)}>Show more events</button>}
       </section>
-      <footer className="footer"><div><strong>{star} EVENTS OF NOW</strong><p>Listings can change. Check the original before heading out.</p><p>Feeds load in your browser. Saved events stay on this device.</p></div><div className="source-list"><strong>FEED STATUS</strong>{sources.map(s=><div key={s.id}><a href={s.info} target="_blank" rel="noreferrer">{s.name} ↗</a><span>{feeds[s.id]?`${failures.includes(s.id)?'Cached: ':''}${stamp.format(feeds[s.id]!.at)}`:busy?'Checking…':'No data yet'}</span></div>)}</div></footer>
+      <footer className="footer"><div><strong>{star} EVENTS OF NOW</strong><p>Listings can change. Check the original before heading out.</p><p>Feeds load in your browser. Saved events stay on this device.</p></div></footer>
     </main>
   </>
 }
